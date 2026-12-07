@@ -6252,7 +6252,9 @@ var adminDaCambiare = false;
 function finestraCodiceAdmin(titolo, campi, conferma){
   var ov = document.createElement('div'); ov.className = 'adm-ov';
   ov.innerHTML = '<div class="adm-box" role="dialog" aria-modal="true"><p class="as-title" style="font-size:18px;margin-bottom:12px;">' + titolo + '</p>' +
-    campi.map(function(c){ return '<label class="as-sub" style="display:block;margin:0 0 4px;">' + c.l + '</label><input class="adm-in" data-k="' + c.k + '" type="password" inputmode="numeric" autocomplete="off" maxlength="12">'; }).join('') +
+    campi.map(function(c){ return '<label class="as-sub" style="display:block;margin:0 0 4px;">' + c.l + '</label>' + (c.testo
+      ? '<input class="adm-in" data-k="' + c.k + '" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="128">'
+      : '<input class="adm-in" data-k="' + c.k + '" type="password" inputmode="numeric" autocomplete="off" maxlength="12">'); }).join('') +
     '<div class="adm-err" style="display:none"></div><div class="adm-row"><button class="as-btn ghost" data-a="no">Annulla</button><button class="as-btn" data-a="ok">Conferma</button></div></div>';
   document.body.appendChild(ov);
   var ins = ov.querySelectorAll('.adm-in'), err = ov.querySelector('.adm-err'), ok = ov.querySelector('[data-a="ok"]');
@@ -6284,11 +6286,39 @@ document.getElementById('imp-sblocca').onclick = function(){
   if (!state.backend.url){ sbloccaAdmin(); return; }
   finestraCodiceAdmin('Codice amministratore', [{ k: 'codice', l: 'Inserisci il codice' }], async function(v){
     if (!v.codice) throw new Error('Inserisci il codice');
-    var d = await chiamaAdmin('/api/admin/verifica', { codice: v.codice });
+    var d;
+    try { d = await chiamaAdmin('/api/admin/verifica', { codice: v.codice }); }
+    catch(e){
+      // 'non autorizzato' = la chiave del server salvata qui non e' piu' valida (chiave cambiata):
+      // si chiede la chiave nuova insieme al codice, senza dover entrare prima nelle Impostazioni.
+      if (/non autorizzato/i.test(e.message)) { setTimeout(chiediNuovaChiaveServer, 0); return; }
+      throw e;
+    }
     adminDaCambiare = !!d.daCambiare;
     sbloccaAdmin();
   });
 };
+function chiediNuovaChiaveServer(){
+  finestraCodiceAdmin('Chiave del server cambiata', [
+    { k: 'chiave', l: 'Nuova chiave del server (APP_SECRET)', testo: true },
+    { k: 'codice', l: 'Codice amministratore' }
+  ], async function(v){
+    if (!v.chiave) throw new Error('Incolla la nuova chiave');
+    if (!v.codice) throw new Error('Inserisci il codice amministratore');
+    var vecchia = state.backend.secret;
+    state.backend.secret = v.chiave;
+    var d;
+    try { d = await chiamaAdmin('/api/admin/verifica', { codice: v.codice }); }
+    catch(e){
+      state.backend.secret = vecchia;
+      if (/non autorizzato/i.test(e.message)) throw new Error('Chiave del server non valida');
+      throw e;
+    }
+    try { await window.storage.set('as-backend', JSON.stringify(state.backend), false); } catch(e){}
+    adminDaCambiare = !!d.daCambiare;
+    sbloccaAdmin();
+  });
+}
 async function apriPaginaServer(percorso){
   if (!state.backend.url){ alert('Configura prima il collegamento al server.'); return; }
   var url = state.backend.url.replace(/\/$/, '') + percorso + (state.backend.secret ? '#k=' + encodeURIComponent(state.backend.secret) : '');
