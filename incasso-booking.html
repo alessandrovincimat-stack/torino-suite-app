@@ -199,13 +199,26 @@
   const btn = document.getElementById('submit-btn');
   const messaggio = document.getElementById('messaggio');
 
-  // Punta al backend Node.js sul QNAP (stesso host già usato dall'app porte/questura)
-  const BACKEND_URL = 'https://matcostruzioni.myqnapcloud.com:4600/api/pagamenti/addebita-vcc';
-  // Stesso "APP_SECRET" già usato dalle altre chiamate /api dell'app (vedi .env sul QNAP)
-  const APP_SECRET = 'EJxBz4uv_IO7ecQt1fjpVBOEKUp8oRdv';
+  // Indirizzo e chiave del server: si leggono dalle impostazioni dell'app Torino Suite salvate in
+  // questo browser (Impostazioni > Server), come fa index.html. Nessuna chiave scritta in questa pagina.
+  function configServer() {
+    try {
+      const c = JSON.parse(window.localStorage.getItem('torino-suite:as-backend') || 'null');
+      if (c && c.url && c.secret) return c;
+    } catch (err) {}
+    return null;
+  }
+  const CFG = configServer();
+  const BACKEND_URL = CFG ? String(CFG.url).replace(/\/$/, '') + '/api/pagamenti/addebita-vcc' : '';
+  const APP_SECRET = CFG ? CFG.secret : '';
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!CFG) {
+      messaggio.className = 'errore';
+      messaggio.textContent = "Server non configurato: apri prima l'app Torino Suite in questo browser e inserisci indirizzo e chiave nelle Impostazioni, poi ricarica questa pagina.";
+      return;
+    }
     btn.disabled = true;
     messaggio.className = '';
     messaggio.textContent = 'Elaborazione in corso...';
