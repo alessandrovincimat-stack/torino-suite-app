@@ -1167,7 +1167,33 @@ function giorniIstatMancanti(){
   return out;
 }
 var ultimaVersioneGuestsNota = null; // ultimo contenuto di as-guests visto da questo dispositivo (solo per diagnostica)
-var guestsRimossiInQuestaSessione = []; // id espressamente rimossi/archiviati da qui, da non far "resuscitare" dalla fusione
+var guestsRimossiInQuestaSessione = [];
+var inviiRimossiInQuestaSessione = []; // archiviazioni tolte da qui: la fusione non le deve rimettere
+// Salva l'archivio invii FONDENDO con quello sul server (11/12/2026): un telefono rimasto aperto
+// con dati vecchi non cancella piu' gli invii fatti nel frattempo da un altro dispositivo.
+async function salvaInvii(){
+  var remoti = [];
+  try {
+    var att = await remoteStorage.get('as-invii');
+    if (remoteStorage.ultimoErrore) return; // senza la versione del server non si sovrascrive
+    if (att && att.value) remoti = JSON.parse(att.value) || [];
+  } catch(e){ return; }
+  var mappa = {}, ordine = [];
+  remoti.concat(state.invii).forEach(function(iv){
+    if (!iv || !iv.id) return;
+    if (!(iv.id in mappa)) ordine.push(iv.id);
+    mappa[iv.id] = iv;
+  });
+  inviiRimossiInQuestaSessione.forEach(function(id){ delete mappa[id]; });
+  state.invii = ordine.filter(function(id){ return id in mappa; }).map(function(id){ return mappa[id]; });
+  await remoteStorage.set('as-invii', JSON.stringify(state.invii));
+  if (!remoteStorage.ultimoErrore) inviiRimossiInQuestaSessione = [];
+}
+function idOspitiGiaInviati(elenchi){
+  var ids = {};
+  elenchi.forEach(function(lista){ (lista||[]).forEach(function(iv){ ((iv && iv.ospiti)||[]).forEach(function(o){ if (o && o.id) ids[o.id] = true; }); }); });
+  return ids;
+} // id espressamente rimossi/archiviati da qui, da non far "resuscitare" dalla fusione
 
 // Un guasto di rete può durare molte modifiche di fila: l'avviso si mostra una
 // volta sola e torna a comparire solo dopo che un salvataggio è riuscito.
@@ -1209,6 +1235,14 @@ async function saveGuests(){
     remotiGrezzi.forEach(function(g){ if (g && g.id) mappa[g.id] = g; });
     state.guests.forEach(function(g){ mappa[g.id] = g; });
     guestsRimossiInQuestaSessione.forEach(function(id){ delete mappa[id]; });
+    // Ospiti gia' inviati (archivio invii del server + di questo telefono): non tornano in "Oggi"
+    // anche se un telefono rimasto aperto li ha ancora in memoria (11/12/2026)
+    try {
+      var inviiServer = await remoteStorage.get('as-invii');
+      var listaServer = (inviiServer && inviiServer.value) ? (JSON.parse(inviiServer.value) || []) : [];
+      var giaInviati = idOspitiGiaInviati([listaServer, state.invii]);
+      Object.keys(mappa).forEach(function(id){ if (giaInviati[id]) delete mappa[id]; });
+    } catch(eInvii){}
 
     var ordinePreferito = state.guests.map(function(g){ return g.id; });
     var fuso = Object.keys(mappa).map(function(k){ return mappa[k]; });
@@ -4166,7 +4200,7 @@ async function archiveInvio(ordered, idAppartamento, nRighe, arrivoIstatOk, part
   var sentIds = ordered.map(function(g){ return g.id; });
   guestsRimossiInQuestaSessione = guestsRimossiInQuestaSessione.concat(sentIds);
   state.guests = state.guests.filter(function(g){ return sentIds.indexOf(g.id) === -1; });
-  try { await remoteStorage.set('as-invii', JSON.stringify(state.invii)); } catch(e){}
+  try { await salvaInvii(); } catch(e){}
   await saveGuests();
 }
 
@@ -4252,7 +4286,7 @@ async function segnalaArrivo(invioId, btn){
     var data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'errore invio ISTAT');
     iv.arrivoSegnalato = true;
-    await remoteStorage.set('as-invii', JSON.stringify(state.invii));
+    await salvaInvii();
     await segnaIstatInviato(dataArrivo);
     var msg = '<p class="as-ok">'+(eraGiaInviatoArrivo ? 'Vecchia registrazione eliminata e arrivo reinviato correttamente.' : 'Arrivo segnalato correttamente.')+'</p>';
     if (data.elementiFalliti && data.elementiFalliti.length){
@@ -4288,7 +4322,7 @@ async function segnalaArrivo(invioId, btn){
         var dataP = await respP.json();
         if (!respP.ok) throw new Error(dataP.error || 'errore invio partenza');
         iv.partenzaSegnalata = true;
-        await remoteStorage.set('as-invii', JSON.stringify(state.invii));
+        await salvaInvii();
         await segnaIstatInviato(dataPartenzaPresunta);
         msg += '<p class="as-ok">Partenza presunta (' + toItDate(dataPartenzaPresunta) + ') segnalata correttamente.</p>';
       } catch(eP){
@@ -4350,7 +4384,7 @@ async function segnalaPartenza(invioId, btn){
     var data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'errore invio ISTAT');
     iv.partenzaSegnalata = true;
-    await remoteStorage.set('as-invii', JSON.stringify(state.invii));
+    await salvaInvii();
     await segnaIstatInviato(dataPartenza);
     out.innerHTML = '<p class="as-ok">'+(eraGiaInviata ? 'Vecchia registrazione eliminata e partenza reinviata correttamente.' : 'Partenza segnalata correttamente.')+'</p>';
     render();
@@ -4560,8 +4594,9 @@ function renderArchivioIstatOk(el){
     var elenco = manualiDaRimuovere.map(function(iv){ return iv.ospiti.map(function(o){ return (o.cognome+' '+o.nome).trim(); }).join(', '); }).join('; ');
     if (!confirm('Rimuovere queste '+manualiDaRimuovere.length+' archiviazioni manuali errate?\n\n'+elenco+'\n\nTorneranno "mancanti" (rosse) in Elenco di controllo.')) return;
     var idsDaRimuovere = manualiDaRimuovere.map(function(iv){ return iv.id; });
+    inviiRimossiInQuestaSessione = inviiRimossiInQuestaSessione.concat(idsDaRimuovere);
     state.invii = state.invii.filter(function(iv){ return idsDaRimuovere.indexOf(iv.id) === -1; });
-    try { await remoteStorage.set('as-invii', JSON.stringify(state.invii)); } catch(e){}
+    try { await salvaInvii(); } catch(e){}
     if (out) out.textContent = manualiDaRimuovere.length + ' rimosse.';
     renderArchivio();
   };
@@ -4574,8 +4609,9 @@ function renderArchivioIstatOk(el){
       var iv = state.invii.find(function(x){ return x.id === ivId; });
       var nomi = iv ? iv.ospiti.map(function(o){ return (o.cognome+' '+o.nome).trim(); }).join(', ') : '';
       if (!confirm('Rimuovere l\'archiviazione di "'+nomi+'"? Tornerà a comparire come mancante (rosso) in Elenco di controllo, e potrai ricrearla o segnala di nuovo se serve.')) return;
+      inviiRimossiInQuestaSessione.push(ivId);
       state.invii = state.invii.filter(function(x){ return x.id !== ivId; });
-      try { await remoteStorage.set('as-invii', JSON.stringify(state.invii)); } catch(e){}
+      try { await salvaInvii(); } catch(e){}
       renderArchivio();
     };
   });
@@ -4635,7 +4671,7 @@ async function correggiDataArrivoArchivio(invioId, ospiteId){
   o.dataArrivo = nuovaData.trim();
   o.permanenza = nuovaPermanenza.trim();
   try {
-    await remoteStorage.set('as-invii', JSON.stringify(state.invii));
+    await salvaInvii();
     render();
   } catch(e){
     alert('Errore nel salvataggio: ' + e.message);
@@ -7364,7 +7400,7 @@ window.renderPrezzi = renderPrezzi;
 /* Aggiornamento automatico (21/11/2026): l'app salvata sul telefono puo' restare alla versione vecchia per la cache.
    All'apertura e ogni volta che torna in primo piano controlla se su GitHub c'e' una versione nuova e si ricarica da sola. */
 (function(){
-  var VERSIONE_APP = '2026-12-11-r9';
+  var VERSIONE_APP = '2026-12-11-r10';
   window.VERSIONE_APP = VERSIONE_APP;
   var inCorso = false;
   function controlla(){
