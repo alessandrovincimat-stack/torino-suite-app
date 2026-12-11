@@ -1412,23 +1412,46 @@ function tokenSet(s){
 function normName(s){
   return (s||'').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
+// Nomi comuni -> nome nella tabella Questura (si usa solo se il nome di destinazione e' in tabella)
+var ALIAS_STATI = {
+  'SLOVACCHIA': 'REPUBBLICA SLOVACCA', 'CECHIA': 'REPUBBLICA CECA', 'REPUBBLICA CECA': 'REPUBBLICA CECA',
+  'RUSSIA': 'FEDERAZIONE RUSSA', 'MACEDONIA': 'MACEDONIA DEL NORD', 'MACEDONIA DEL NORD': 'MACEDONIA DEL NORD',
+  'OLANDA': 'PAESI BASSI', 'INGHILTERRA': 'REGNO UNITO', 'GRAN BRETAGNA': 'REGNO UNITO', 'UK': 'REGNO UNITO',
+  'STATI UNITI': "STATI UNITI D'AMERICA", 'USA': "STATI UNITI D'AMERICA", 'SRI LANKA': 'SRI LANKA (CEYLON)',
+  'BIRMANIA': 'MYANMAR-BIRMANIA', 'MYANMAR': 'MYANMAR-BIRMANIA', 'COREA': 'COREA DEL SUD'
+};
+// Stati non piu' esistenti: la Questura li rifiuta, non vanno mai scelti per somiglianza
+var STATI_CESSATI = ['CECOSLOVACCHIA', 'JUGOSLAVIA', 'UNIONE SOVIETICA', 'URSS', 'GERMANIA REPUBBLICA DEMOCRATICA', 'BOPHUTHATSWANA', 'SAHARA SPAGNOLO'];
+function isStatoCessato(x){ return STATI_CESSATI.indexOf(normNameSp(x.nome)) !== -1; }
+function normNameSp(s){ return (s||'').toUpperCase().replace(/\s+/g, ' ').trim(); }
 function findByName(list, name){
   if (!name) return null;
+  var alias = ALIAS_STATI[normNameSp(name)];
+  if (alias){
+    var a = list.find(function(x){ return normNameSp(x.nome) === alias; });
+    if (a) return a;
+  }
   var n = name.trim().toLowerCase();
   var exact = list.find(function(x){ return x.nome.toLowerCase() === n; });
   if (exact) return exact;
   var nn = normName(name);
   var normMatch = list.find(function(x){ return normName(x.nome) === nn; });
   if (normMatch) return normMatch;
-  var contains = list.find(function(x){
+  // Somiglianza: mai stati cessati; tra piu' candidati il piu' vicino per lunghezza
+  var vivi = list.filter(function(x){ return !isStatoCessato(x); });
+  var contains = null, diff = 1e9;
+  vivi.forEach(function(x){
     var xn = normName(x.nome);
-    return xn.indexOf(nn) !== -1 || nn.indexOf(xn) !== -1;
+    if (xn && (xn.indexOf(nn) !== -1 || nn.indexOf(xn) !== -1)){
+      var d = Math.abs(xn.length - nn.length);
+      if (d < diff){ diff = d; contains = x; }
+    }
   });
   if (contains) return contains;
   var tok = tokenSet(name);
-  var tokMatch = list.find(function(x){ return tokenSet(x.nome) === tok; });
+  var tokMatch = vivi.find(function(x){ return tokenSet(x.nome) === tok; });
   if (tokMatch) return tokMatch;
-  return list.find(function(x){ return x.nome.toLowerCase().indexOf(n) === 0; }) || null;
+  return vivi.find(function(x){ return x.nome.toLowerCase().indexOf(n) === 0; }) || null;
 }
 
 function italiaEntry(){
@@ -1508,6 +1531,8 @@ async function ocrDocument(files, guest){
     guest.dataScadenzaDocumento = parsed.data_scadenza || '';
     guest.rilascioEstero = !!parsed.rilascio_estero;
     guest.luogoRilascioNome = (parsed.luogo_rilascio || (guest.rilascioEstero ? guest.cittadinanzaNome : '') || '').toUpperCase();
+    // Documento estero: la Questura vuole lo Stato di rilascio, non la citta' (es. MALACKY -> cittadinanza)
+    if (guest.rilascioEstero && guest.cittadinanzaNome && state.tables && state.tables.stati && state.tables.stati.length && !findByName(state.tables.stati, guest.luogoRilascioNome)) guest.luogoRilascioNome = guest.cittadinanzaNome.toUpperCase();
     if (parsed.indirizzo_residenza) guest.indirizzoResidenza = parsed.indirizzo_residenza;
     guest.residenzaEstero = !!parsed.residenza_estero;
     if (parsed.comune_residenza){
