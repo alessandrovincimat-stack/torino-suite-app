@@ -2875,6 +2875,13 @@ function doImport(target){
 }
 
 /* ---------- Genera file tab ---------- */
+// Alloggiati Web accetta solo lettere senza accenti: con Á, Š ecc. la riga si sposta e la Questura
+// rifiuta il gruppo ("Capo Gruppo ... con Ospiti Mancanti"). Verificato 11/12/2026 (Ferikova)
+function asciiQuestura(str){
+  var mappa = { 'Ł':'L','ł':'l','Ø':'O','ø':'o','Đ':'D','đ':'d','ß':'SS','Æ':'AE','æ':'ae','Œ':'OE','œ':'oe','Þ':'TH','þ':'th','ı':'i' };
+  return (str||'').toString().replace(/[ŁłØøĐđßÆæŒœÞþı]/g, function(c){ return mappa[c]; })
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, ' ');
+}
 function pad(str, len){ str = (str||'').toString(); return str.length >= len ? str.slice(0,len) : str + ' '.repeat(len-str.length); }
 function padNum(str, len){ str = (str||'').toString(); return str.length >= len ? str.slice(0,len) : '0'.repeat(len-str.length) + str; }
 function toItDate(iso){
@@ -2896,8 +2903,8 @@ function buildLine(g){
   line += pad(ruoloCode[g.ruolo] || '', 2);
   line += pad(toItDate(head ? head.dataArrivo : g.dataArrivo), 10);
   line += padNum(head ? head.permanenza : g.permanenza, 2);
-  line += pad(g.cognome, 50);
-  line += pad(g.nome, 30);
+  line += pad(asciiQuestura(g.cognome).toUpperCase(), 50);
+  line += pad(asciiQuestura(g.nome).toUpperCase(), 30);
   line += g.sesso === 'F' ? '2' : '1';
   line += pad(toItDate(g.dataNascita), 10);
   line += pad(comune ? comune.codice : '', 9);
@@ -2909,7 +2916,7 @@ function buildLine(g){
     var doc = findByName(state.tables.documenti, g.tipoDocumentoNome);
     var rilascio = g.rilascioEstero ? findByName(state.tables.stati, g.luogoRilascioNome) : findByName(state.tables.comuni, g.luogoRilascioNome);
     line += pad(doc ? doc.codice : '', 5);
-    line += pad(g.numeroDocumento, 20);
+    line += pad(asciiQuestura(g.numeroDocumento), 20);
     line += pad(rilascio ? rilascio.codice : '', 9);
   } else {
     line += ' '.repeat(5 + 20 + 9);
